@@ -1,0 +1,19 @@
+{
+  "realm": "compliance",
+  "enabled": true,
+  "roles": {
+    "realm": [
+      { "name": "analyst" },
+      { "name": "auditor" },
+      { "name": "admin" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "compliance-secure-rag",
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": false
+    }
+  ]
+}

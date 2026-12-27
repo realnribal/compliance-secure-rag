@@ -1,0 +1,100 @@
+name: Eval quality gate
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: "Moteur à évaluer (native, langchain ou both)"
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: eval-quality-gate (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [native, langchain]
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: compliance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d compliance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      ADMIN_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/compliance
+      DATABASE_URL: postgresql://app_user:app_user_ci_password@localhost:5432/compliance
+      APP_DB_PASSWORD: app_user_ci_password
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      LLM_BASE_URL: https://router.huggingface.co/v1
+      LLM_MODEL: Qwen/Qwen2.5-72B-Instruct
+      PIPELINE_ENGINE: ${{ matrix.engine }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Filtrer le moteur demandé
+        if: github.event_name == 'workflow_dispatch' && inputs.engine != 'both' && inputs.engine != matrix.engine
+        run: echo "skip=true" >> "$GITHUB_ENV"
+
+      - uses: astral-sh/setup-uv@v5
+        if: env.skip != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Installer les dépendances (runtime + ingestion)
+        if: env.skip != 'true'
+        run: uv sync --extra ingest
+
+      - name: Préparer la base
+        if: env.skip != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          bash scripts/apply_migrations.sh
+
+      - name: Restaurer le corpus pré-ingéré
+        if: env.skip != 'true'
+        run: |
+          if [ -f db/dumps/corpus.dump ]; then
+            pg_restore --data-only --disable-triggers -d "$ADMIN_DATABASE_URL" db/dumps/corpus.dump
+          else
+            echo "Pas de dump : ingestion du corpus interne restreint uniquement."
+            cp SECURITY.md data/corpus/raw/SECURITY.md 2>/dev/null || mkdir -p data/corpus/raw
+            uv run python -m compliance_rag.ingestion.parse_and_load --manifest data/corpus/manifest.yaml
+          fi
+
+      - name: Démarrer l'API
+        if: env.skip != 'true'
+        run: |
+          uv run uvicorn compliance_rag.api.main:app --host 127.0.0.1 --port 8000 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/health && break; sleep 2; done
+
+      - name: Porte qualité eval-quality-gate
+        if: env.skip != 'true'
+        run: bash scripts/run_eval_gate.sh "${{ matrix.engine }}"
+
+      - name: Publier le rapport
+        if: always() && env.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-${{ matrix.engine }}
+          path: eval/reports/

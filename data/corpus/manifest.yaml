@@ -1,0 +1,59 @@
+# Manifeste du corpus. access_level est déclaré ici, jamais déduit du contenu.
+# Chemins relatifs à ce fichier. Les sources publiques sont téléchargées par scripts/fetch_corpus.sh
+# dans data/corpus/raw/ (non versionné) ; le dump pré-ingéré est livré dans db/dumps/corpus.dump.
+sources:
+  # --- Corpus public officiel (analyst, auditor, admin) ----------------------
+  - source: eu-ai-act-fr
+    title: "Règlement (UE) 2024/1689 — EU AI Act (EUR-Lex FR)"
+    path: raw/eu-ai-act-fr.pdf
+    uri: https://eur-lex.europa.eu/legal-content/FR/TXT/PDF/?uri=OJ:L_202401689
+    access_level: public
+
+  - source: nist-ai-rmf-1.0
+    title: "NIST AI Risk Management Framework 1.0 (NIST AI 100-1)"
+    path: raw/nist-ai-rmf-1.0.pdf
+    uri: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+    access_level: public
+
+  - source: nist-ai-600-1
+    title: "NIST AI 600-1 — Generative AI Profile"
+    path: raw/nist-ai-600-1.pdf
+    uri: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf
+    access_level: public
+
+  - source: owasp-llm01-prompt-injection
+    title: "OWASP Top 10 LLM v2.0 — LLM01 Prompt Injection"
+    path: raw/owasp-llm01-prompt-injection.md
+    uri: https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+    access_level: public
+
+  - source: owasp-llm02-sensitive-info
+    title: "OWASP Top 10 LLM v2.0 — LLM02 Sensitive Information Disclosure"
+    path: raw/owasp-llm02-sensitive-info.md
+    uri: https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/
+    access_level: public
+
+  - source: owasp-llm08-vector-embedding
+    title: "OWASP Top 10 LLM v2.0 — LLM08 Vector and Embedding Weaknesses"
+    path: raw/owasp-llm08-vector-embedding.md
+    uri: https://genai.owasp.org/llmrisk/llm082025-vector-and-embedding-weaknesses/
+    access_level: public
+
+  # --- Corpus interne restreint (auditor, admin uniquement) ------------------
+  - source: adr-0001-architecture
+    title: "ADR 0001 — Choix d'architecture compliance-secure-rag"
+    path: ../../docs/adr/0001-architecture-choices.md
+    uri: docs/adr/0001-architecture-choices.md
+    access_level: restricted
+
+  - source: security-policy
+    title: "Politique de sécurité interne (SECURITY.md)"
+    path: ../../SECURITY.md
+    uri: SECURITY.md
+    access_level: restricted
+
+  - source: pv-recette-rls-v1
+    title: "PV de recette sécurité — Cloisonnement PostgreSQL RLS (v1)"
+    path: ../../docs/internal/pv-recette-rls-v1.md
+    uri: docs/internal/pv-recette-rls-v1.md
+    access_level: restricted

@@ -1,0 +1,239 @@
+# Stack locale / VPS.
+#   docker compose up -d                                  -> PostgreSQL pgvector + API
+#   docker compose --profile ingest run --rm ingest       -> Ingestion hors ligne (Docling/PyMuPDF4LLM)
+#   docker compose --profile langfuse up -d               -> + Langfuse auto-hébergé (traces)
+#   docker compose --profile local-llm up -d              -> + Ollama (LLM souverain)
+#   docker compose --profile sso up -d                    -> + Keycloak (SSO optionnel)
+name: compliance-secure-rag
+
+x-api-env: &api-env
+  DATABASE_URL: postgresql://app_user:${APP_DB_PASSWORD:-app_user_dev_password}@postgres:5432/compliance
+  JWT_SECRET: ${JWT_SECRET:-change-me-with-openssl-rand-hex-32}
+  DEMO_MODE: ${DEMO_MODE:-true}
+  PIPELINE_ENGINE: ${PIPELINE_ENGINE:-native}
+  LLM_BASE_URL: ${LLM_BASE_URL:-https://router.huggingface.co/v1}
+  LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen2.5-72B-Instruct}
+  HF_TOKEN: ${HF_TOKEN:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  RERANKER_MODEL: ${RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+  LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-http://langfuse-web:3000}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: compliance
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d compliance"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  db-roles:
+    image: pgvector/pgvector:pg16
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-app_user_dev_password}
+    entrypoint: ["bash", "-c"]
+    command:
+      - >
+        psql -h postgres -U postgres -d compliance -v ON_ERROR_STOP=1
+        -c "ALTER ROLE app_user PASSWORD '$${APP_DB_PASSWORD:-app_user_dev_password}'"
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *api-env
+    ports:
+      - "8000:8000"
+    volumes:
+      - model-cache:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
+
+  # --- Ingestion hors ligne (profil --profile ingest) ------------------------
+  ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile.ingest
+    profiles: ["ingest"]
+    environment:
+      ADMIN_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/compliance
+      MODEL_CACHE_DIR: /models
+    volumes:
+      - ./data:/app/data
+      - ./docs:/app/docs:ro
+      - ./SECURITY.md:/app/SECURITY.md:ro
+      - model-cache:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # --- LLM local souverain -------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+
+  # --- SSO optionnel ---------------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    profiles: ["sso"]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./deploy/keycloak:/opt/keycloak/data/import:ro
+
+  # --- Observabilité Langfuse (auto-hébergée) ---------------------------------
+  langfuse-web:
+    image: langfuse/langfuse:3
+    profiles: ["langfuse"]
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+    environment: &langfuse-env
+      DATABASE_URL: postgresql://langfuse:langfuse@langfuse-db:5432/langfuse
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_AUTH: langfuse
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-dev-nextauth-secret-change-me}
+      SALT: ${LANGFUSE_SALT:-dev-salt-change-me}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_INIT_ORG_ID: compliance
+      LANGFUSE_INIT_PROJECT_ID: compliance-secure-rag
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-compliance-dev}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-compliance-dev}
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3
+    profiles: ["langfuse"]
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *langfuse-env
+
+  langfuse-db:
+    image: postgres:16
+    profiles: ["langfuse"]
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: langfuse
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      retries: 12
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    profiles: ["langfuse"]
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      interval: 5s
+      retries: 12
+
+  redis:
+    image: redis:7
+    profiles: ["langfuse"]
+    command: ["redis-server", "--requirepass", "langfuse"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "langfuse", "ping"]
+      interval: 5s
+      retries: 12
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["langfuse"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniosecret
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 12
+
+  minio-init:
+    image: minio/mc:latest
+    profiles: ["langfuse"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mc alias set local http://minio:9000 minio miniosecret &&
+        mc mb --ignore-existing local/langfuse
+    restart: "no"
+
+volumes:
+  pgdata:
+  model-cache:
+  ollama:
+  langfuse-pgdata:
+  clickhouse-data:
+  clickhouse-logs:
+  minio-data:

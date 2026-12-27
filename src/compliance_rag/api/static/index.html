@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>compliance-secure-rag — Assistant Conformité IA &amp; PostgreSQL RLS</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar de contrôle -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">CSR</div>
+        <div>
+          <h1>compliance-secure-rag</h1>
+          <p class="brand-sub">RAG Conformité · Citations vérifiées · RLS</p>
+        </div>
+      </div>
+
+      <!-- Sélecteur de rôle JWT / RLS -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Rôle JWT &amp; PostgreSQL RLS</h2>
+          <span id="jwt-badge" class="pill pill-muted">Non authentifié</span>
+        </div>
+        <div class="role-grid" role="radiogroup" aria-label="Sélecteur de rôle">
+          <button type="button" class="role-btn" data-role="analyst">
+            <span class="role-name">analyst</span>
+            <span class="role-desc">Public uniquement</span>
+          </button>
+          <button type="button" class="role-btn" data-role="auditor">
+            <span class="role-name">auditor</span>
+            <span class="role-desc">Public + Restreint</span>
+          </button>
+          <button type="button" class="role-btn" data-role="admin">
+            <span class="role-name">admin</span>
+            <span class="role-desc">Accès complet</span>
+          </button>
+        </div>
+        <div id="rls-banner" class="rls-banner">
+          <code>SET LOCAL app.role = 'analyst'</code>
+          <span id="rls-scope-text">Périmètre SQL : public uniquement</span>
+        </div>
+        <details class="manual-token">
+          <summary>Jeton JWT manuel (mode production)</summary>
+          <input id="manual-token-input" type="password" placeholder="Coller un Bearer JWT (eyJ...)" autocomplete="off" />
+          <button type="button" id="apply-manual-token" class="btn-secondary btn-sm">Utiliser ce jeton</button>
+        </details>
+      </section>
+
+      <!-- Moteur d'orchestration -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Moteur d'orchestration</h2>
+        </div>
+        <div class="engine-switch" role="radiogroup" aria-label="Moteur RAG">
+          <button type="button" class="engine-btn active" data-engine="native">
+            <strong>native</strong>
+            <span>Python pur</span>
+          </button>
+          <button type="button" class="engine-btn" data-engine="langchain">
+            <strong>langchain</strong>
+            <span>LangGraph</span>
+          </button>
+        </div>
+        <label class="compare-toggle">
+          <input type="checkbox" id="compare-mode" />
+          <span>Comparer les 2 moteurs côte à côte</span>
+        </label>
+      </section>
+
+      <!-- État système & corpus -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Système &amp; Corpus</h2>
+          <span id="api-health-pill" class="pill pill-muted">Chargement…</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Public</span>
+            <strong id="stat-public">—</strong>
+          </div>
+          <div class="stat-box stat-restricted">
+            <span class="stat-label">Restreint</span>
+            <strong id="stat-restricted">—</strong>
+          </div>
+        </div>
+        <div class="sys-meta">
+          <div class="meta-row">
+            <span>Inférence LLM</span>
+            <span id="llm-status-pill" class="pill pill-muted">—</span>
+          </div>
+          <div class="meta-row">
+            <span>Modèle</span>
+            <code id="llm-model-name" class="mono-truncate">—</code>
+          </div>
+          <div class="meta-row">
+            <span>Langfuse</span>
+            <span id="langfuse-pill" class="pill pill-muted">—</span>
+          </div>
+        </div>
+        <details class="sources-details" open>
+          <summary>Sources indexées (<span id="sources-count">0</span>)</summary>
+          <ul id="sources-list" class="sources-list"></ul>
+        </details>
+      </section>
+
+      <footer class="sidebar-footer">
+        <a href="/docs" target="_blank" rel="noreferrer">OpenAPI /docs</a>
+        <span>·</span>
+        <a href="/v1/status" target="_blank" rel="noreferrer">/v1/status</a>
+      </footer>
+    </aside>
+
+    <!-- Zone principale -->
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h2>Console d'audit conformité</h2>
+          <p class="topbar-sub">
+            Recherche hybride <code>pgvector</code> + FTS · Reranking <code>bge-reranker-v2-m3</code> · Cloisonnement SQL fail-closed
+          </p>
+        </div>
+        <button type="button" id="clear-history" class="btn-secondary btn-sm">Effacer la session</button>
+      </header>
+
+      <div id="global-notice" class="notice-banner hidden"></div>
+
+      <!-- Prompts rapides -->
+      <section class="quick-prompts" aria-label="Questions d'exemple">
+        <div class="chips-row">
+          <button type="button" class="chip" data-question="Quelles sont les pratiques d'IA interdites par l'article 5 du règlement européen sur l'IA ?">
+            EU AI Act · Art. 5
+          </button>
+          <button type="button" class="chip" data-question="Quelles sont les quatre fonctions principales du NIST AI RMF 1.0 (GOVERN, MAP, MEASURE, MANAGE) ?">
+            NIST AI RMF 1.0
+          </button>
+          <button type="button" class="chip" data-question="Comment prévenir les vulnérabilités Prompt Injection (LLM01) selon OWASP ?">
+            OWASP LLM01
+          </button>
+          <button type="button" class="chip chip-rbac" data-question="Pourquoi ne pas utiliser LlamaIndex dans l'architecture de compliance-secure-rag et quels sont les résultats du PV de recette RLS ?">
+            🔒 Tester l'isolation RBAC (doc restreint)
+          </button>
+        </div>
+      </section>
+
+      <!-- Fil de réponses -->
+      <section id="feed" class="feed" aria-live="polite">
+        <div class="empty-state" id="empty-state">
+          <div class="empty-icon">🛡️</div>
+          <h3>Prêt pour l'audit conformité</h3>
+          <p>
+            Sélectionnez un rôle JWT dans la barre latérale (<code>analyst</code> vs <code>auditor</code>),
+            choisissez le moteur (<code>native</code> ou <code>langchain</code>) et posez une question.
+          </p>
+          <p class="empty-hint">
+            Astuce démo : cliquez sur <strong>« Tester l'isolation RBAC »</strong> en tant que
+            <code>analyst</code>, puis basculez sur <code>auditor</code> et relancez la même question.
+          </p>
+        </div>
+      </section>
+
+      <!-- Barre de saisie -->
+      <form id="query-form" class="composer">
+        <textarea
+          id="question-input"
+          rows="2"
+          placeholder="Posez une question sur l'EU AI Act, le NIST AI RMF, OWASP LLM ou les documents d'audit internes… (Entrée pour envoyer)"
+          required
+        ></textarea>
+        <button type="submit" id="send-btn" class="btn-primary">
+          <span class="btn-label">Interroger</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+      </form>
+    </main>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
